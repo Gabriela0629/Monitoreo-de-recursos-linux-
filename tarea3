@@ -1,0 +1,95 @@
+#!/bin/bash
+
+# Script de monitoreo de recursos del sistema
+# Captura cada 60 segundos durante 5 minutos:
+# - % CPU libre total
+# - % Memoria libre
+# - % Disco libre
+
+# Archivo de salida
+OUTPUT_FILE="monitoreo_recursos.txt"
+
+# Crear encabezado del archivo
+echo "Tiempo                    | % CPU Libre | % Memoria Libre | % Disco Libre" > "$OUTPUT_FILE"
+echo "--------------------------|-------------|-----------------|---------------" >> "$OUTPUT_FILE"
+
+# Duración total: 5 minutos = 300 segundos
+# Intervalo: 60 segundos
+# Iteraciones: 300/60 = 5 iteraciones
+DURACION=300
+INTERVALO=60
+ITERACIONES=$((DURACION / INTERVALO))
+
+echo "Iniciando monitoreo por $DURACION segundos con intervalos de $INTERVALO segundos..."
+
+for ((i=0; i<ITERACIONES; i++)); do
+    # Capturar timestamp
+    TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
+    
+    # ========================================
+    # CÁLCULO DE % CPU LIBRE
+    # ========================================
+    # Usamos top en modo batch (-b) con 2 iteraciones (-n 2) con delay de 1 segundo (-d 1)
+    # La primera iteración puede dar valores imprecisos, usamos la segunda
+    # Extraemos la línea %Cpu(s) que muestra el desglose de uso de CPU
+    # El valor "id" (idle) representa el % de CPU libre
+    # 
+    # Ejemplo de línea de top:
+    # %Cpu(s):  2.3 us,  1.2 sy,  0.0 ni, 96.5 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+    #
+    # Para sistemas con múltiples CPUs/cores:
+    # - top muestra el promedio de todos los cores por defecto
+    # - El valor "id" ya representa el promedio de CPU idle de todos los procesadores
+    # - Si hay 4 cores al 100% idle, top muestra 100% idle (no 400%)
+    # - Si 2 cores están al 100% y 2 al 0%, top muestra 50% idle
+    
+    CPU_IDLE=$(top -b -n 2 -d 1 | grep "Cpu(s)" | tail -n 1 | awk '{print $8}' | sed 's/id,//')
+    
+    # Redondear a 2 decimales
+    CPU_IDLE=$(printf "%.2f" "$CPU_IDLE")
+    
+    # ========================================
+    # CÁLCULO DE % MEMORIA LIBRE
+    # ========================================
+    # Usamos free -h para obtener info de memoria en formato legible
+    # Extraemos la línea "Mem:" y calculamos el porcentaje de memoria disponible
+    # Fórmula: (Memoria Disponible / Memoria Total) * 100
+    
+    MEM_INFO=$(free | grep "Mem:")
+    MEM_TOTAL=$(echo "$MEM_INFO" | awk '{print $2}')
+    MEM_AVAILABLE=$(echo "$MEM_INFO" | awk '{print $7}')
+    
+    MEM_LIBRE_PCT=$(awk "BEGIN {printf \"%.2f\", ($MEM_AVAILABLE/$MEM_TOTAL)*100}")
+    
+    # ========================================
+    # CÁLCULO DE % DISCO LIBRE
+    # ========================================
+    # Usamos df -h para obtener info del sistema de archivos
+    # Tomamos el sistema de archivos raíz (/) 
+    # Extraemos el porcentaje de uso y calculamos el libre
+    # Fórmula: 100 - % Usado
+    
+    DISK_USED_PCT=$(df -h / | tail -n 1 | awk '{print $5}' | sed 's/%//')
+    DISK_LIBRE_PCT=$(awk "BEGIN {printf \"%.2f\", 100-$DISK_USED_PCT}")
+    
+    # Guardar datos en el archivo con formato tabular
+    printf "%-25s | %11s | %15s | %13s\n" \
+        "$TIMESTAMP" \
+        "$CPU_IDLE%" \
+        "$MEM_LIBRE_PCT%" \
+        "$DISK_LIBRE_PCT%" \
+        >> "$OUTPUT_FILE"
+    
+    echo "[$TIMESTAMP] Captura $((i+1))/$ITERACIONES completada"
+    
+    # Esperar 60 segundos antes de la siguiente captura (excepto en la última iteración)
+    if [ $i -lt $((ITERACIONES-1)) ]; then
+        sleep $INTERVALO
+    fi
+done
+
+echo ""
+echo "Monitoreo completado. Resultados guardados en: $OUTPUT_FILE"
+echo ""
+echo "Resumen del archivo:"
+cat "$OUTPUT_FILE"
